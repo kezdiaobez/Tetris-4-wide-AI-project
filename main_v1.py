@@ -2,6 +2,7 @@ from collections import defaultdict, deque
 from collections import Counter
 import heapq
 import random
+import numpy as np
 import pygame
 import copy
 import time
@@ -206,7 +207,7 @@ class World:
         minheight = None
         for y in range(world.height):
             counts[y] = board[y].count(0)
-            totalcount+=(4-board[y].count(0))
+            totalcount+=board[y].count(0)
             if minheight is None and board[y].count(0)<4:
                 minheight = y
         if minheight is None:
@@ -216,16 +217,15 @@ class World:
     def expectimax_state(self, pieces_wasted, proj_combo, curr_combo, boardstate, max_broken_combo, leafnodereached):
         leafnodereached = 1 if leafnodereached else 0
         if(pieces_wasted):
-            return max_broken_combo + 0.1*proj_combo**2 - 20 + leafnodereached*proj_combo**2*10
+            return max_broken_combo + boardstate - 30
         else:
-            return proj_combo**2 + 0.1*proj_combo**2 + leafnodereached*proj_combo**2*10
-
+            return proj_combo**2 + 0.5*proj_combo**2*boardstate + leafnodereached*proj_combo**2*100
 
     def evaluate_state(self, pieces_wasted, proj_combo, curr_combo, boardstate, max_broken_combo):
         if(pieces_wasted):
-            return max_broken_combo + 0.9*boardstate - 20
+            return max_broken_combo + 0.9*boardstate - 30
         else:
-            return proj_combo**2 + 0.4*boardstate + 20
+            return proj_combo**2 + boardstate*proj_combo + 20
 
     def evaluate_state2(self, boardstate, info, steps):
         pos, x, y = info
@@ -261,7 +261,7 @@ class World:
                 broken = True
         #print(listt)
         numgood = 4 if numgood > 4 else numgood
-        boardstate = 4.5*numgood if not broken else -10
+        boardstate = 2*numgood if not broken else -20
         return boardstate
 
     def board_state_eval2(self, board):
@@ -281,8 +281,6 @@ class World:
         if(board == [[0 for _ in range(len(board[0]))] for _ in range(len(board))]):
             broken = True
         numgood = 4 if numgood > 4 else numgood
-        #if(not broken):
-        #print("FOUND NOT BROKEN")
         var1= 1000*numgood if not broken else -100
         return var1, broken
 
@@ -302,8 +300,7 @@ class World:
                     tupleboard = tuple(map(tuple, curr.tempboard))
                     if((curr.piece.name, sortedpieces, tupleboard, curr.holdpiece.name) in ttable1):
                         if(curr.canhold):
-                            currentcombo = curr.evalstuff[0]
-                            results = ttable1[(curr.piece.name, sortedpieces, tupleboard, curr.holdpiece.name, currentcombo)]
+                            results = ttable1[(curr.piece.name, sortedpieces, tupleboard, curr.holdpiece.name)]
                             for result in results:
                                 boards, holdpiecename, piecestested, evalstuffs, scores = result 
                                 for i in range(len(boards)):
@@ -317,7 +314,7 @@ class World:
                         if(curr.holdpiece is not None):
                             if(curr.canhold):
                                 toaddlist, toadd2 = self.build_tree_util(curr, curr.holdpiece, curr.piece, curr.piece, ttable1, toaddlist)
-                                ttable1[(curr.piece.name, sortedpieces, tupleboard, curr.holdpiece.name, curr.evalstuff[0])] = (toadd, toadd2)
+                                ttable1[(curr.piece.name, sortedpieces, tupleboard, curr.holdpiece.name)] = (toadd, toadd2)
                         else:
                             newpiecestested = curr.piecestested + [names.index(curr.piece.name)]
                             if(len(newpiecestested)==7):
@@ -412,7 +409,7 @@ class World:
                 scores.append(score)
                 evalstuffs.append(evalstuff)
         #NOT CACHED: PROBABILITY, PARENT, DEPTH, CANHOLD
-        toadd = (boards, holdpiece.name, piecestested.copy(), evalstuffs, scores)
+        toadd = (boards, curr.holdpiece.name, piecestested.copy(), evalstuffs, scores)
         return toaddlist, toadd
 
 
@@ -691,7 +688,6 @@ class Pieces:
             pos, x, y, spinpos = q.popleft()
             copypos = [row[:] for row in pos]
             piece.pos = copypos
-            piece.spinpos = spinpos%4
             tuplepos = tuple(map(tuple, piece.pos))
             #print(len(traversed))
             for offsetx, offsety in directions:
@@ -705,12 +701,12 @@ class Pieces:
                             tuplepiece = tuple(map(tuple, world_obj))
                             if(tuplepiece not in positions):
                                 positions.add(tuplepiece)
-                                solutions.append(([row[:] for row in piece.pos], x+offsetx, y+offsety, spinpos%4))
+                                solutions.append(([row[:] for row in piece.pos], x+offsetx, y+offsety, spinpos))
                             traversed.add((tuplepos, x+offsetx, y+offsety))
-                            q.append((piece.pos, x+offsetx, y+offsety, spinpos%4))
+                            q.append((piece.pos, x+offsetx, y+offsety, spinpos))
                         else:
                             traversed.add((tuplepos, x+offsetx, y+offsety))
-                            q.append((piece.pos, x+offsetx, y+offsety, spinpos%4))
+                            q.append((piece.pos, x+offsetx, y+offsety, spinpos))
 
             piece2 = Pieces(copypos, piece.name, x, y, spinpos)
             piece2.pos, newx2, newy2, piece2.spinpos = piece2.spin(True, -1, board)
@@ -720,14 +716,14 @@ class Pieces:
                 tuplepos2 = tuple(map(tuple, piece2.pos))
                 piece2.x, piece2.y = newx2, newy2
                 if((tuplepos2, newx2, newy2) not in traversed):
-                    piecedown2 = Pieces(piece2.pos, piece.name, newx2, newy2+1, (spinpos-1)%4)
+                    piecedown2 = Pieces(piece2.pos, piece.name, newx2, newy2+1, spinpos-1)
                     if(not piece2.iscolliding(board)):
                         if(piecedown2.iscolliding(board)):
                             world_obj2 = piece2.create_world_obj()
                             tuplepiece2 = tuple(map(tuple, world_obj2))
                             if(tuplepiece2 not in positions):
                                 positions.add(tuplepiece2)
-                                solutions.append((piece2.pos, newx2, newy2, (spinpos-1)%4))
+                                solutions.append((piece2.pos, newx2, newy2, spinpos-1))
                             traversed.add((tuplepos2, newx2, newy2))
                             q.append((piece2.pos, newx2, newy2, (spinpos-1)%4))
                         else:
@@ -737,14 +733,14 @@ class Pieces:
                 tuplepos3 = tuple(map(tuple, piece3.pos))
                 piece3.x, piece3.y = newx3, newy3
                 if((tuplepos3, newx3, newy3) not in traversed):
-                    piecedown3 = Pieces(piece3.pos, piece.name, newx3, newy3+1, (spinpos+1)%4)
+                    piecedown3 = Pieces(piece3.pos, piece.name, newx3, newy3+1, spinpos+1)
                     if(not piece3.iscolliding(board)):
                         if(piecedown3.iscolliding(board)):
                             world_obj3 = piece3.create_world_obj()
                             tuplepiece3 = tuple(map(tuple, world_obj3))
                             if(tuplepiece3 not in positions):
                                 positions.add(tuplepiece3)
-                                solutions.append((piece3.pos, newx3, newy3, (spinpos+1)%4))
+                                solutions.append((piece3.pos, newx3, newy3, spinpos+1))
                             traversed.add((tuplepos3, newx3, newy3))
                             q.append((piece3.pos, newx3, newy3, (spinpos+1)%4))
                         else:
@@ -760,7 +756,7 @@ class Pieces:
                     pygame.draw.rect(screen, colors[world_obj[i][j]], (world.centerx + j*world.blockwidth, world.centery + i*world.blockwidth, world.blockwidth, world.blockheight))
 
     def iscolliding(self, tempboard):
-        squares = pieces3[self.name][self.spinpos]
+        squares = pieces3[self.name][pieces2[self.name].index(self.pos)]
         for x, y in squares:
             board_x = self.x + x - len(self.pos)//2
             board_y = self.y + y - len(self.pos)//2
@@ -772,7 +768,7 @@ class Pieces:
                 return True
 
     def create_world_obj(self):
-        squares = pieces3[self.name][self.spinpos]
+        squares = pieces3[self.name][pieces2[self.name].index(self.pos)]
         world_obj = [[0]*world.width for _ in range(world.height)]
         for x, y in squares:
             board_x = self.x + x - len(self.pos)//2
@@ -818,23 +814,13 @@ def pause(ms):
 #"""
 world = World()
 world.displayhold(mainholdpiece)
-#"""
 main_phase_reached = False
 piecesplaced = 0
 curr_combo = 0
-#"""
 times = []
 #"""
 while True:
-    print("world.board =", world.board)
-    print("piecestested =", piecestested)
-    print("piecesleft =", piecesleft)
-    print("nextpiecestested =", nextpiecestested)
-    print("nextpiecesleft =", nextpiecesleft)
     print("curr_combo =", curr_combo)
-    print("mainholdpiece =", mainholdpiece)
-    print("phase_reached", main_phase_reached)
-    print("pieces_placed", piecesplaced)
     if len(times)!=0: print("AVERAGE TIME", sum(times)/len(times))
     #print("aspireseq", aspireseq)
     if(sum_broken_combos):
@@ -859,16 +845,15 @@ while True:
         #print("ASPIRESEQ", aspireseq)
         for seq in aspireseq:
             if [piece.pos, piece.x, piece.y] == seq[piecesplaced]:
-                print("startindex", piecesplaced)
                 newaspireseq.append(seq)
         aspireseq = newaspireseq
     if(firstiter):
         firstiter = False
-    if(curr_combo == 0 and prev_combo!=0 and main_phase_reached):
+    if(curr_combo == 0 and prev_combo!=0):
         aspireseq = []
         firstiter = True
         main_phase_reached = False
-        piecesplaced = -1
+        piecesplaced = 0
         if(prev_combo>4):
             sum_broken_combos.append(prev_combo)
     piece.displayobject(world)
