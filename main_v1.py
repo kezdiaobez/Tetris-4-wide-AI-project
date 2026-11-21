@@ -298,15 +298,24 @@ class World:
                 if(curr.type_ == "chance"):
                     sortedpieces = tuple(sorted(curr.piecestested))
                     tupleboard = tuple(map(tuple, curr.tempboard))
-                    if((curr.piece.name, sortedpieces, tupleboard, curr.holdpiece.name) in ttable1):
+                    hold_name = curr.holdpiece.name if curr.holdpiece is not None else None
+                    key = (curr.piece.name, sortedpieces, tupleboard, hold_name)
+                    if key in ttable1:
                         if(curr.canhold):
-                            results = ttable1[(curr.piece.name, sortedpieces, tupleboard, curr.holdpiece.name)]
+                            results = ttable1[key]
                             for result in results:
-                                boards, holdpiecename, piecestested, evalstuffs, scores = result 
+                                boards, holdpiecename, piecestested, boardstates = result
                                 for i in range(len(boards)):
+                                    pieces_wasted, max_broken_combo = curr.evalstuff[1], curr.evalstuff[2]
+                                    proj_combo = curr.evalstuff[0]+1
+                                    curr_combo = curr.evalstuff[3]
+                                    score = self.evaluate_state(pieces_wasted, proj_combo, curr_combo, boardstates[i], max_broken_combo)
                                     pos = pieces[names.index(holdpiecename)]
                                     piece = Pieces(pos, holdpiecename, 0, 0, 0)
-                                    child = Treenode("max", None, None, boards[i], curr.probability, piece, piecestested.copy(), curr.canhold, curr.depth+1, evalstuffs[i], scores[i], curr, None, True)
+                                    evalstuffnew = [proj_combo, pieces_wasted, max_broken_combo, curr_combo]
+                                    child = Treenode("max", None, None, boards[i], curr.probability, piece, piecestested.copy(), curr.canhold, curr.depth+1, evalstuffnew, score, curr, None, True)
+                                    if(child.holdpiece is None):
+                                        print("SHIT")
                                     curr.addmaxchild(child)
                                     toaddlist.append(child)
                     else:
@@ -320,16 +329,20 @@ class World:
                             if(len(newpiecestested)==7):
                                 newpiecestested = []
                             newholdpiece = Pieces(curr.piece.pos, curr.piece.name, curr.piece.x, curr.piece.y, 0)
-                            newtempboard = [[curr.tempboard[y][x] for x in range(self.width)] for y in range(self.height)]        
-                            boardstate = self.board_state_eval(newtempboard)
+                            newtempboard = curr.tempboard.copy()        
+                            counts, totalcount, minheight = self.getboardinfo(newtempboard)
+                            boardstate = self.board_state_eval(newtempboard, counts, totalcount, minheight)
                             proj_combo, pieces_wasted, max_broken_combo, curr_combo = curr.evalstuff
                             curr.score = self.evaluate_state(pieces_wasted, proj_combo, curr_combo, boardstate, max_broken_combo)
                             child = Treenode("max", None, None, newtempboard, curr.probability, newholdpiece, newpiecestested, False, curr.depth+1, curr.evalstuff, curr.score, curr, None, False)
                             toaddlist.append(child)
                 if(len(q)==0 and len(toaddlist)>0):
-                    print("length toaddlist", len(toaddlist))
+                    #print("length toaddlist", len(toaddlist))
                     scores = [x.score for x in toaddlist]
-                    maxscore = max(scores)
+                    if scores:
+                        maxscore = max(scores)
+                    else:
+                        maxscore = 0
                     num = scores.count(maxscore)
                     for curr in toaddlist:
                         if(curr.is_duplicate and curr.depth>4):
@@ -342,7 +355,7 @@ class World:
                         for node in newaddlist:
                             curr = node
                             piecesleft = [x for x in range(7) if x not in curr.piecestested]
-                            tempboard = [[curr.tempboard[y][x] for x in range(self.width)] for y in range(self.height)]
+                            tempboard = curr.tempboard.copy()
                             for item in piecesleft:
                                 name = names[item]
                                 piece = Pieces(pieces[item], name, 0, 0, 0)
@@ -364,7 +377,7 @@ class World:
                         while min_heap:
                             curr = heapq.heappop(min_heap)[2]
                             piecesleft = [x for x in range(7) if x not in curr.piecestested]
-                            tempboard = [[curr.tempboard[y][x] for x in range(self.width)] for y in range(self.height)]
+                            tempboard = curr.tempboard.copy()
                             for item in piecesleft:
                                 name = names[item]
                                 piece = Pieces(pieces[item], name, 0, 0, 0)
@@ -373,19 +386,11 @@ class World:
                                 q.append(child)
                     toaddlist = []
                     ttable1 = {}
-        print("length of leaves", len(leaves))
-        """
-        if(leaves):
-            leaf = leaves[0]
-            while leaf.parent!=None:
-                #proj combo, pieces wasted, max broken combo, curr combo
-                print("evalstuff", leaf.piecestested, "probability", leaf.probability, "type", leaf.type_)
-                leaf = leaf.parent
-        """
 
     def build_tree_util(self, curr, currentpiece, holdpiece, skippedpiece, ttable1, toaddlist):
-        boards, scores, evalstuffs = [], [], []
+        boards = []
         child_tempboard = curr.tempboard
+        boardstates = []
         piecestested = curr.piecestested.copy()
         piecestested.append(names.index(skippedpiece.name))
         if(len(piecestested)==7):
@@ -400,18 +405,19 @@ class World:
                 tempboard, counts, totalcount, minheight = piece.renderboard(child_tempboard)
                 boardstate = self.board_state_eval(tempboard, counts, totalcount, minheight)
                 new_proj_combo = proj_combo+1
+                boardstates.append(boardstate)
                 evalstuff = [new_proj_combo, pieces_wasted, max_broken_combo, curr_combo]
                 score = self.evaluate_state(pieces_wasted, new_proj_combo, curr_combo, boardstate, max_broken_combo)
                 child = Treenode("max", None, None, tempboard, curr.probability, holdpiece, piecestested.copy(), True, curr.depth+1, evalstuff, score, curr, None, False)
                 curr.addmaxchild(child)
+                
                 toaddlist.append(child)
                 boards.append(tempboard)
-                scores.append(score)
-                evalstuffs.append(evalstuff)
-        #NOT CACHED: PROBABILITY, PARENT, DEPTH, CANHOLD
-        toadd = (boards, curr.holdpiece.name, piecestested.copy(), evalstuffs, scores)
+        if(holdpiece is not None):
+            toadd = (boards, holdpiece.name, piecestested.copy(), boardstates)
+        else:
+            toadd = None
         return toaddlist, toadd
-
 
     def bfs(self, newboard, holdpiece, piecestested, piecesleft, nextpiecesleft, nextpiecestested, curr_combo, phase_reached):
         soltuions = []
@@ -486,7 +492,7 @@ class World:
                 if(firstiter):
                     aspireseq.append(history)
                 solutions.append((firststuff, [newboard, piecestested, holdpiece] + [proj_combo, pieces_wasted, max_broken_combo], history, steps, queue_steps))
-        print("len solutions", len(solutions))
+        #print("len solutions", len(solutions))
         return solutions
 
     def bfs_util(self, newboard, steps, queue_steps, phase_reached, piecesleft, nextpiecesleft, nextpiecestested, current, holdpiece, firststuff, expectimaxstuff, q, history, piecestested):
@@ -820,8 +826,16 @@ curr_combo = 0
 times = []
 #"""
 while True:
+    #print("world.board =", world.board)
+    #print("piecestested =", piecestested)
+    #print("piecesleft =", piecesleft)
+    #print("nextpiecestested =", nextpiecestested)
+    #print("nextpiecesleft =", nextpiecesleft)
     print("curr_combo =", curr_combo)
-    if len(times)!=0: print("AVERAGE TIME", sum(times)/len(times))
+    #print("mainholdpiece =", mainholdpiece)
+    #print("phase_reached", main_phase_reached)
+    #print("pieces_placed", piecesplaced)
+    #if len(times)!=0: print("AVERAGE TIME", sum(times)/len(times))
     #print("aspireseq", aspireseq)
     if(sum_broken_combos):
         print("AVERAGE MAX COMBO", sum(sum_broken_combos)/len(sum_broken_combos))
@@ -837,7 +851,7 @@ while True:
     t1 = time.time()
     bestmove = world.get_solution(firststuffs, finalstuffs)
     t2 = time.time()
-    print("TIME", t2-t1)
+    #print("TIME", t2-t1)
     times.append(t2-t1)
     mainholdpiece, piecestested, piecesleft, nextpiecesleft, nextpiecestested, curr_combo, piece, main_phase_reached = bestmove
     if(not main_phase_reached):
@@ -849,11 +863,11 @@ while True:
         aspireseq = newaspireseq
     if(firstiter):
         firstiter = False
-    if(curr_combo == 0 and prev_combo!=0):
+    if(curr_combo == 0 and prev_combo!=0 and main_phase_reached):
         aspireseq = []
         firstiter = True
         main_phase_reached = False
-        piecesplaced = 0
+        piecesplaced = -1
         if(prev_combo>4):
             sum_broken_combos.append(prev_combo)
     piece.displayobject(world)
@@ -864,7 +878,7 @@ while True:
     else:
         world.displayqueue(piecesleft[:5])
     pygame.display.update()
-    pause(500)
+    pause(100)
     screen.fill((0, 0, 0))
     world.board, _, _, _ = piece.renderboard(world.board)
     world.displayboard()
